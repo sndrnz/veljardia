@@ -52,7 +52,9 @@ build_binary() {
   swiftc -O -o "$BIN" "$SRC"
 }
 
-ICON_SUM="$(shasum "$ARDIA/Contents/Resources/AppIcon.icns" | cut -d' ' -f1)"
+# Ardia's full icon lives in its asset catalog (up to 1024 px, with dark and tinted
+# variants); AppIcon.icns only goes up to 256 px and stays as the fallback.
+ICON_SUM="$(cat "$ARDIA/Contents/Resources/AppIcon.icns" "$ARDIA/Contents/Resources/Assets.car" | shasum | cut -d' ' -f1)"
 SRC_SUM="$(shasum "$SRC" "$0" | shasum | cut -d' ' -f1)"
 KEEP=()
 
@@ -76,7 +78,7 @@ while IFS=$'\t' read -r ID NAME; do
   rm -rf "$APP"
   mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
   cp "$BIN" "$APP/Contents/MacOS/ArdiaProfileOpener"
-  cp "$ARDIA/Contents/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+  cp "$ARDIA/Contents/Resources/AppIcon.icns" "$ARDIA/Contents/Resources/Assets.car" "$APP/Contents/Resources/"
   echo "$STAMP" > "$APP/Contents/Resources/build-stamp"
 
   P="$APP/Contents/Info.plist"
@@ -90,6 +92,7 @@ while IFS=$'\t' read -r ID NAME; do
   <key>CFBundleVersion</key><string>1.0</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleIconName</key><string>AppIcon</string>
   <key>LSUIElement</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>CFBundleURLTypes</key>
