@@ -1,8 +1,8 @@
-<img src="assets/icon.png" width="64" height="64" alt="">
+<p align="center">
+  <img src="assets/icon.png" width="192" height="192" alt="">
+</p>
 
-# veljardia
-
-Created in [T3 Code](https://t3.codes).
+# VeljArdia
 
 ## Ardia profile apps for Velja
 
