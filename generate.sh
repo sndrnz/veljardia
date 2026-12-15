@@ -7,8 +7,9 @@
 #   -n          dry run: list the profiles and what would happen, change nothing
 #   --no-prune  keep apps for profiles that no longer exist (or were renamed)
 #
-# Apps whose profile and source are unchanged are left alone, so macOS doesn't ask
-# again for permission to control Ardia. Asking Ardia for its profiles launches it.
+# Needs Ardia running and its `ardia` CLI (ARDIA_CLI, default: the one on PATH), which
+# both this script and the apps use. Apps whose profile and source are unchanged are
+# left alone.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -24,7 +25,7 @@ while [ $# -gt 0 ]; do
     -o) OUT="${2:?-o needs a directory}"; shift 2 ;;
     -n|--dry-run) DRY=1; shift ;;
     --no-prune) PRUNE=0; shift ;;
-    -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -33,17 +34,15 @@ done
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 
-# One "id<TAB>name" line per profile. ("tab" is an Ardia class, hence character id 9.)
-PROFILES="$(osascript <<'EOF'
-tell application "Ardia"
-  set out to ""
-  repeat with p in profiles
-    set out to out & (id of p) & (character id 9) & (name of p) & (character id 10)
-  end repeat
-end tell
-return out
-EOF
-)"
+ARDIA_CLI="${ARDIA_CLI:-$(command -v ardia || echo "$HOME/.local/bin/ardia")}"
+[ -x "$ARDIA_CLI" ] || { echo "ardia CLI not found at $ARDIA_CLI (set ARDIA_CLI)" >&2; exit 1; }
+
+# One "id<TAB>name" line per profile, in Ardia's sidebar order.
+PROFILES="$("$ARDIA_CLI" call profiles.list --json | /usr/bin/python3 -I -c '
+import json, sys
+for p in json.load(sys.stdin):
+    print(p["id"].replace("\t", " ") + "\t" + p["name"].replace("\t", " ").replace("\n", " "))
+')" || { echo "Couldn't read the profiles from Ardia. Is it running?" >&2; exit 1; }
 [ -n "$PROFILES" ] || { echo "Ardia reported no profiles" >&2; exit 1; }
 
 BIN=""
@@ -64,7 +63,7 @@ while IFS=$'\t' read -r ID NAME; do
   SLUG="$(printf '%s' "$ID" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-*//; s/-*$//')"
   APP="$OUT/Ardia ($SAFE_NAME).app"
   KEEP+=("$APP")
-  STAMP="$(printf '%s\n' "$SRC_SUM" "$ICON_SUM" "$ID" "$NAME" | shasum | cut -d' ' -f1)"
+  STAMP="$(printf '%s\n' "$SRC_SUM" "$ICON_SUM" "$ARDIA_CLI" "$ID" "$NAME" | shasum | cut -d' ' -f1)"
 
   if [ "$(cat "$APP/Contents/Resources/build-stamp" 2>/dev/null)" = "$STAMP" ]; then
     echo "unchanged  $NAME  ($ID)  →  $APP"
@@ -111,7 +110,7 @@ PLIST
   # plutil does the XML escaping for names with &, < or quotes.
   plutil -insert CFBundleIdentifier -string "local.ardia-profile.$SLUG" "$P"
   plutil -insert CFBundleName -string "Ardia ($NAME)" "$P"
-  plutil -insert NSAppleEventsUsageDescription -string "Opens links in your Ardia \"$NAME\" profile." "$P"
+  plutil -insert ArdiaCLI -string "$ARDIA_CLI" "$P"
   plutil -insert ArdiaProfileID -string "$ID" "$P"
   plutil -insert ArdiaProfileName -string "$NAME" "$P"
 

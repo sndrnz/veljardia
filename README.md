@@ -17,9 +17,12 @@ it as a browser or use it as a rule target.
 ./generate.sh --no-prune    # keep apps for profiles that were deleted or renamed
 ```
 
-- Run it again whenever you add, rename or delete a profile. Unchanged apps are skipped, so
-  macOS won't ask again for permission to control Ardia.
+- Needs Ardia running and its `ardia` CLI (`~/.local/bin/ardia`, or set `ARDIA_CLI`). The
+  script reads the profiles with `ardia call profiles.list`, and the apps open links with
+  `ardia call` too: the front window switches to the profile and the link opens in a new tab.
+  With no window open, the app opens a new one in that profile.
+- Run it again whenever you add, rename or delete a profile. Unchanged apps are skipped.
 - Apps target a profile by its ID, so a renamed profile keeps working even before you rerun.
-- Each app asks once for permission to control Ardia. Click Allow.
+- If the CLI fails, the app still opens the link in Ardia, just without choosing a profile.
 - Logs go to `~/Library/Logs/ArdiaProfileOpener.log`.
 - The app source is in `src/main.swift`.
