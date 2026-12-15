@@ -37,35 +37,47 @@ OUT="$(cd "$OUT" && pwd)"
 ARDIA_CLI="${ARDIA_CLI:-$(command -v ardia || echo "$HOME/.local/bin/ardia")}"
 [ -x "$ARDIA_CLI" ] || { echo "ardia CLI not found at $ARDIA_CLI (set ARDIA_CLI)" >&2; exit 1; }
 
-# One "id<TAB>name" line per profile, in Ardia's sidebar order.
+# One line per profile, in Ardia's sidebar order: id, name, colour, icon, the theme's
+# colours (#a,#b,...) and its angle, split by the unit separator (\x1f, since bash
+# merges empty tab fields).
 PROFILES="$("$ARDIA_CLI" call profiles.list --json | /usr/bin/python3 -I -c '
 import json, sys
+clean = lambda v: str(v if v is not None else "").replace("\x1f", " ").replace("\n", " ")
+hexc = lambda c: "#%02x%02x%02x" % tuple(round(max(0, min(1, c.get(k, 0))) * 255) for k in "rgb")
 for p in json.load(sys.stdin):
-    print(p["id"].replace("\t", " ") + "\t" + p["name"].replace("\t", " ").replace("\n", " "))
+    theme = p.get("theme") or {}
+    gradient = ",".join(hexc(s["color"]) for s in theme.get("stops") or [] if s.get("color"))
+    print("\x1f".join([clean(p.get(k)) for k in ("id", "name", "color", "icon")]
+                      + [gradient, clean(theme.get("angle", 135))]))
 ')" || { echo "Couldn't read the profiles from Ardia. Is it running?" >&2; exit 1; }
 [ -n "$PROFILES" ] || { echo "Ardia reported no profiles" >&2; exit 1; }
 
-BIN=""
-build_binary() {
-  [ -n "$BIN" ] && return
-  BIN="$(mktemp -d)/ArdiaProfileOpener"
-  swiftc -O -o "$BIN" "$SRC"
+WORK=""
+prepare() {
+  [ -n "$WORK" ] && return
+  WORK="$(mktemp -d)"
+  swiftc -O -o "$WORK/ArdiaProfileOpener" "$SRC"
+  swiftc -O -o "$WORK/make-icon" "$HERE/src/make-icon.swift"
 }
 
-# Ardia's full icon lives in its asset catalog (up to 1024 px, with dark and tinted
-# variants); AppIcon.icns only goes up to 256 px and stays as the fallback.
-ICON_SUM="$(cat "$ARDIA/Contents/Resources/AppIcon.icns" "$ARDIA/Contents/Resources/Assets.car" | shasum | cut -d' ' -f1)"
-SRC_SUM="$(shasum "$SRC" "$0" | shasum | cut -d' ' -f1)"
+# The badge goes on Ardia's icon as Finder shows it: the custom icon picked in Ardia's
+# settings (Ardia stores it in Ardia.app's "Icon\r" resource fork) or else its own.
+# Changing either, or the system's icon style (Default, Dark, Tinted…), rebuilds them.
+CUSTOM_ICON="$ARDIA/Icon"$'\r'"/..namedfork/rsrc"
+ICON_SUM="$( (cat "$ARDIA/Contents/Resources/AppIcon.icns" "$ARDIA/Contents/Resources/Assets.car"
+  [ -e "$CUSTOM_ICON" ] && cat "$CUSTOM_ICON"
+  defaults read -g AppleIconAppearanceTheme 2>/dev/null; defaults read -g AppleInterfaceStyle 2>/dev/null || true) | shasum | cut -d' ' -f1)"
+SRC_SUM="$(shasum "$SRC" "$HERE/src/make-icon.swift" "$0" | shasum | cut -d' ' -f1)"
 KEEP=()
 
-while IFS=$'\t' read -r ID NAME; do
+while IFS=$'\x1f' read -r ID NAME COLOR ICON GRADIENT ANGLE; do
   [ -n "$ID" ] || continue
   # "/" and ":" can't appear in a file name.
   SAFE_NAME="$(printf '%s' "$NAME" | tr '/:' '--')"
   SLUG="$(printf '%s' "$ID" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-*//; s/-*$//')"
   APP="$OUT/Ardia ($SAFE_NAME).app"
   KEEP+=("$APP")
-  STAMP="$(printf '%s\n' "$SRC_SUM" "$ICON_SUM" "$ARDIA_CLI" "$ID" "$NAME" | shasum | cut -d' ' -f1)"
+  STAMP="$(printf '%s\n' "$SRC_SUM" "$ICON_SUM" "$ARDIA_CLI" "$ID" "$NAME" "$COLOR" "$ICON" "$GRADIENT" "$ANGLE" | shasum | cut -d' ' -f1)"
 
   if [ "$(cat "$APP/Contents/Resources/build-stamp" 2>/dev/null)" = "$STAMP" ]; then
     echo "unchanged  $NAME  ($ID)  →  $APP"
@@ -74,11 +86,13 @@ while IFS=$'\t' read -r ID NAME; do
   echo "build      $NAME  ($ID)  →  $APP"
   [ "$DRY" = 1 ] && continue
 
-  build_binary
+  prepare
   rm -rf "$APP"
   mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-  cp "$BIN" "$APP/Contents/MacOS/ArdiaProfileOpener"
-  cp "$ARDIA/Contents/Resources/AppIcon.icns" "$ARDIA/Contents/Resources/Assets.car" "$APP/Contents/Resources/"
+  cp "$WORK/ArdiaProfileOpener" "$APP/Contents/MacOS/ArdiaProfileOpener"
+  # Ardia's icon with a badge in the profile's theme gradient and icon.
+  "$WORK/make-icon" "$WORK/$SLUG.iconset" "$ARDIA" "$GRADIENT" "$ANGLE" "$COLOR" "$ICON" "$NAME"
+  iconutil -c icns -o "$APP/Contents/Resources/AppIcon.icns" "$WORK/$SLUG.iconset"
   echo "$STAMP" > "$APP/Contents/Resources/build-stamp"
 
   P="$APP/Contents/Info.plist"
@@ -92,7 +106,6 @@ while IFS=$'\t' read -r ID NAME; do
   <key>CFBundleVersion</key><string>1.0</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>CFBundleIconName</key><string>AppIcon</string>
   <key>LSUIElement</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>CFBundleURLTypes</key>
@@ -134,5 +147,5 @@ if [ "$PRUNE" = 1 ]; then
   done
 fi
 
-[ -n "$BIN" ] && rm -rf "$(dirname "$BIN")"
+[ -n "$WORK" ] && rm -rf "$WORK"
 exit 0

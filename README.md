@@ -23,6 +23,10 @@ it as a browser or use it as a rule target.
   With no window open, the app opens a new one in that profile.
 - Run it again whenever you add, rename or delete a profile. Unchanged apps are skipped.
 - Apps target a profile by its ID, so a renamed profile keeps working even before you rerun.
+- Each app's icon is Ardia's icon as Finder shows it (including a custom icon picked in
+  Ardia's settings) with a badge in the profile's theme gradient and icon, as set in Ardia
+  (`ardia call profiles.list`). The script rebuilds them when you change any of those, or
+  the system's icon style. If Finder or Velja keep showing an old icon, restart them.
 - If the CLI fails, the app still opens the link in Ardia, just without choosing a profile.
 - Logs go to `~/Library/Logs/ArdiaProfileOpener.log`.
-- The app source is in `src/main.swift`.
+- The app source is in `src/main.swift`, the icon renderer in `src/make-icon.swift`.
