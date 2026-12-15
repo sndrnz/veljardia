@@ -21,6 +21,8 @@ it as a browser or use it as a rule target.
   script reads the profiles with `ardia call profiles.list`, and the apps open links with
   `ardia call` too: the front window switches to the profile and the link opens in a new tab.
   With no window open, the app opens a new one in that profile.
+- Opening an app on its own (Finder, Raycast, the Dock) switches Ardia's front window to
+  that profile and brings Ardia forward, without opening a tab.
 - Run it again whenever you add, rename or delete a profile. Unchanged apps are skipped.
 - Apps target a profile by its ID, so a renamed profile keeps working even before you rerun.
 - Each app's icon is Ardia's icon as Finder shows it (including a custom icon picked in

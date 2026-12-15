@@ -2,8 +2,9 @@ import AppKit
 
 // Opens every link or file it receives in Ardia, in the profile set in Info.plist.
 // It drives Ardia through its `ardia call` CLI (the control socket): the front window
-// switches to the profile and each link opens there in a new tab. The profile is
-// addressed by its ID, so renaming it in Ardia doesn't break the app.
+// switches to the profile and each link opens there in a new tab. Opened on its own (from
+// Finder, Raycast or the Dock), it just switches the front window to the profile. The
+// profile is addressed by its ID, so renaming it in Ardia doesn't break the app.
 let info = Bundle.main.infoDictionary ?? [:]
 let profileID = info["ArdiaProfileID"] as? String ?? "default"
 let profileName = info["ArdiaProfileName"] as? String ?? profileID
@@ -58,16 +59,24 @@ func ardiaWindows() throws -> [[String: Any]] {
         log("Ardia not reachable, launching it")
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: ardiaBundleID) else { throw e }
         NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+        // Give Ardia up to 20 s to answer, then up to 5 s more to restore its windows, so
+        // nothing opens in an extra window next to the restored ones.
         for _ in 0..<40 {
             Thread.sleep(forTimeInterval: 0.5)
-            if let ws = try? ardia("windows") as? [[String: Any]] { return ws }
+            guard var windows = try? ardia("windows") as? [[String: Any]] else { continue }
+            for _ in 0..<10 where windows.isEmpty {
+                Thread.sleep(forTimeInterval: 0.5)
+                windows = (try? ardia("windows") as? [[String: Any]]) ?? windows
+            }
+            return windows
         }
         throw e
     }
 }
 
+/// Brings Ardia's front window to the profile and opens `urls` there in new tabs. With no
+/// URLs it only switches the profile. Without a window it opens one in the profile.
 func openInArdia(_ urls: [String]) {
-    guard !urls.isEmpty else { return }
     do {
         let normal = try ardiaWindows().filter { $0["kind"] as? String == "normal" }
         let front = normal.first { $0["focused"] as? Bool == true } ?? normal.first
@@ -79,7 +88,9 @@ func openInArdia(_ urls: [String]) {
                 try ardia("windows.switchProfile", ["window": windowID, "profile": profileID])
             }
         } else {
-            let w = try ardia("windows.create", ["profile": profileID, "url": pending.removeFirst()]) as? [String: Any]
+            var params: [String: Any] = ["profile": profileID]
+            if !pending.isEmpty { params["url"] = pending.removeFirst() }
+            let w = try ardia("windows.create", params) as? [String: Any]
             guard let id = w?["id"] as? String else { throw CLIError(status: 1, description: "windows.create: no window id") }
             windowID = id
         }
@@ -90,13 +101,20 @@ func openInArdia(_ urls: [String]) {
             try ardia("tabs.navigate", ["tab": tab, "url": url])
         }
         try ardia("windows.focus", ["window": windowID])
-        NSRunningApplication.runningApplications(withBundleIdentifier: ardiaBundleID).first?.activate()
-        log("opened: \(urls)")
+        if let running = NSRunningApplication.runningApplications(withBundleIdentifier: ardiaBundleID).first {
+            NSApp.yieldActivation(to: running)
+            running.activate()
+        }
+        log(urls.isEmpty ? "switched to the profile" : "opened: \(urls)")
     } catch {
         log("ardia CLI failed (\(error)); falling back to plain open: \(urls)")
         if let ardiaURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: ardiaBundleID) {
-            NSWorkspace.shared.open(urls.compactMap(URL.init(string:)), withApplicationAt: ardiaURL,
-                                    configuration: NSWorkspace.OpenConfiguration())
+            if urls.isEmpty {
+                NSWorkspace.shared.openApplication(at: ardiaURL, configuration: NSWorkspace.OpenConfiguration())
+            } else {
+                NSWorkspace.shared.open(urls.compactMap(URL.init(string:)), withApplicationAt: ardiaURL,
+                                        configuration: NSWorkspace.OpenConfiguration())
+            }
         }
     }
 }
@@ -108,6 +126,10 @@ final class Delegate: NSObject, NSApplicationDelegate {
         let m = NSAppleEventManager.shared()
         m.setEventHandler(self, andSelector: #selector(handle(_:reply:)), forEventClass: fourCC("GURL"), andEventID: fourCC("GURL"))
         m.setEventHandler(self, andSelector: #selector(handle(_:reply:)), forEventClass: fourCC("aevt"), andEventID: fourCC("odoc"))
+        // A launch without links (Finder, Raycast, Dock) sends "oapp" in place of GURL/odoc,
+        // and opening it again while it still runs sends "rapp".
+        m.setEventHandler(self, andSelector: #selector(handle(_:reply:)), forEventClass: fourCC("aevt"), andEventID: fourCC("oapp"))
+        m.setEventHandler(self, andSelector: #selector(handle(_:reply:)), forEventClass: fourCC("aevt"), andEventID: fourCC("rapp"))
     }
 
     func applicationDidFinishLaunching(_ n: Notification) { armQuitTimer() }
