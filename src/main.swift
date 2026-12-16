@@ -94,11 +94,10 @@ func openInArdia(_ urls: [String]) {
             guard let id = w?["id"] as? String else { throw CLIError(status: 1, description: "windows.create: no window id") }
             windowID = id
         }
+        // new_tab opens the tab with its URL directly; the newTab menu command would also
+        // open the address bar, which then stays over the loaded page.
         for url in pending {
-            try ardia("run", ["command": "newTab", "window": windowID])
-            let w = try ardia("windows.get", ["window": windowID]) as? [String: Any]
-            guard let tab = w?["activeTab"] as? String else { throw CLIError(status: 1, description: "windows.get: no active tab") }
-            try ardia("tabs.navigate", ["tab": tab, "url": url])
+            try ardia("new_tab", ["window": windowID, "url": url])
         }
         try ardia("windows.focus", ["window": windowID])
         if let running = NSRunningApplication.runningApplications(withBundleIdentifier: ardiaBundleID).first {
